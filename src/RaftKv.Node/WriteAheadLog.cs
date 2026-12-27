@@ -24,6 +24,7 @@ public sealed class WriteAheadLog : IRaftStorage, IDisposable
     private const int FormatVersion = 1;
     private const uint HeaderFrameSeed = 0x52414654; // "RAFT"
 
+    private readonly FileStream _lock;
     private readonly FileStream _file;
     private readonly int _nodeId;
 
@@ -35,13 +36,25 @@ public sealed class WriteAheadLog : IRaftStorage, IDisposable
         _nodeId = nodeId;
         Directory.CreateDirectory(directory);
 
-        // FileShare.Read keeps a second process from writing to the same log.
-        _file = new FileStream(
-            Path.Combine(directory, "raft.wal"),
-            FileMode.OpenOrCreate,
-            FileAccess.ReadWrite,
-            FileShare.Read,
-            bufferSize: 0);
+        // Two processes writing one log would destroy it. The lock is a file of its own because FileShare.None is the only
+        // setting .NET enforces against a second writer on Linux as well as Windows, and it would also block tools that
+        // only read the log. The system releases it when the process dies, so a crash never leaves a stale lock.
+        _lock = new FileStream(
+            Path.Combine(directory, "raft.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        try
+        {
+            _file = new FileStream(
+                Path.Combine(directory, "raft.wal"),
+                FileMode.OpenOrCreate,
+                FileAccess.ReadWrite,
+                FileShare.Read,
+                bufferSize: 0);
+        }
+        catch
+        {
+            _lock.Dispose();
+            throw;
+        }
     }
 
     private enum FrameKind : byte
@@ -139,7 +152,11 @@ public sealed class WriteAheadLog : IRaftStorage, IDisposable
             }
         });
 
-    public void Dispose() => _file.Dispose();
+    public void Dispose()
+    {
+        _file.Dispose();
+        _lock.Dispose();
+    }
 
     // kind (1) + version (4) + node id (4) + seed (4), plus the frame header
     private const int MaxHeaderFrameSize = FrameHeaderSize + 13;

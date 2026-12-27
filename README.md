@@ -23,6 +23,7 @@ Author: Hamza Shafqat · https://hamza-shafqat.pages.dev
 - **The algorithm does no I/O.** [`RaftNode.cs`](src/RaftKv.Core/Raft/RaftNode.cs) is a plain object: time, random numbers, network and disk are passed in. That makes every run repeatable.
 - **A simulator runs whole clusters on virtual time.** It loses, delays, repeats and reorders messages, splits the network, freezes nodes and crashes them in the middle of a disk write. It checks the safety properties after every step and prints the seed if one breaks.
 - **It found a real bug in my first version.** A node that led term 5, lost it, and then led term 6 could take a refusal of its old message as support for its new term, and so answer a read with stale data. It appeared in 1 of 5,000 schedules. The fix is one field in the reply, and a unit test now covers it.
+- **Running on Linux found another.** Windows refused a second process on the same log file, but Linux let it in, because .NET only enforces some sharing modes there. A test caught it in CI, and a separate lock file now protects the log on both.
 - **The log file knows the difference between "never finished" and "damaged".** An unfinished last write is cut off. Damage to earlier data stops the node, because starting would mean forgetting acknowledged writes.
 - **Reads cost no disk write.** The leader proves it is still leader with one round of heartbeats, shared by all reads that arrive together.
 

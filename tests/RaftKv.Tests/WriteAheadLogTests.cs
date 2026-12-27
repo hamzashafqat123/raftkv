@@ -126,8 +126,18 @@ public sealed class WriteAheadLogTests : IDisposable
     [Fact]
     public void Two_processes_cannot_open_the_same_log()
     {
-        using var first = new WriteAheadLog(_directory, nodeId: 1);
-        Assert.Throws<IOException>(() => new WriteAheadLog(_directory, nodeId: 1));
+        using (var first = new WriteAheadLog(_directory, nodeId: 1))
+        {
+            first.Load();
+            Assert.Throws<IOException>(() => new WriteAheadLog(_directory, nodeId: 1));
+
+            // The refused attempt must leave the owner able to write, and must not block a tool that only reads.
+            first.SaveTermAndVote(4, votedFor: 1);
+            using var reader = new FileStream(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            Assert.True(reader.Length > 0);
+        }
+
+        Assert.Equal(4, Read().Term);
     }
 
     public void Dispose() => Directory.Delete(_directory, recursive: true);
