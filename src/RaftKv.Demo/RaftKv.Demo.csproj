@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\RaftKv.Client\RaftKv.Client.csproj" />
+    <!-- Built with the demo but started as separate processes, so it is not referenced as a library. -->
+    <ProjectReference Include="..\RaftKv.Node\RaftKv.Node.csproj" ReferenceOutputAssembly="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="NodePath" Value="$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\RaftKv.Node\bin\$(Configuration)\net8.0\RaftKv.Node.dll'))" />
+    <EmbeddedResource Include="wwwroot\index.html" LogicalName="index.html" />
+  </ItemGroup>
+
+</Project>

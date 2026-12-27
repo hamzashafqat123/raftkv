@@ -1,0 +1,47 @@
+# Three nodes, each with its own volume. Try: docker compose kill node1
+x-node: &node
+  build: .
+  image: raftkv-node
+  restart: "no"
+
+x-raft: &raft
+  # Addresses the nodes use among themselves.
+  Raft__Cluster: 1=http://node1:8206,2=http://node2:8216,3=http://node3:8226
+  # Addresses a client on the host is redirected to.
+  Raft__PublicUrls: 1=http://localhost:8206,2=http://localhost:8216,3=http://localhost:8226
+  Raft__ElectionTimeoutMinMs: ${RAFT_ELECTION_TIMEOUT_MIN_MS:-600}
+  Raft__ElectionTimeoutMaxMs: ${RAFT_ELECTION_TIMEOUT_MAX_MS:-1200}
+  Raft__HeartbeatIntervalMs: ${RAFT_HEARTBEAT_INTERVAL_MS:-100}
+
+services:
+  node1:
+    <<: *node
+    environment:
+      <<: *raft
+      Raft__NodeId: 1
+      Raft__ListenUrl: http://0.0.0.0:8206
+    ports: ["127.0.0.1:8206:8206"]
+    volumes: ["node1-data:/data"]
+
+  node2:
+    <<: *node
+    environment:
+      <<: *raft
+      Raft__NodeId: 2
+      Raft__ListenUrl: http://0.0.0.0:8216
+    ports: ["127.0.0.1:8216:8216"]
+    volumes: ["node2-data:/data"]
+
+  node3:
+    <<: *node
+    environment:
+      <<: *raft
+      Raft__NodeId: 3
+      Raft__ListenUrl: http://0.0.0.0:8226
+    ports: ["127.0.0.1:8226:8226"]
+    volumes: ["node3-data:/data"]
+
+volumes:
+  node1-data:
+  node2-data:
+  node3-data:

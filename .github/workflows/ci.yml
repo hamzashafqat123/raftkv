@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Restore
+        run: dotnet restore RaftKv.sln
+
+      - name: Lint (dotnet format)
+        run: dotnet format RaftKv.sln --verify-no-changes --no-restore
+
+      - name: Build
+        run: dotnet build RaftKv.sln --configuration Release --no-restore
+
+      - name: Unit tests and simulated schedules
+        run: dotnet test tests/RaftKv.Tests --configuration Release --no-build
+
+      - name: Three real processes, leader killed mid-write
+        run: dotnet test tests/RaftKv.IntegrationTests --configuration Release --no-build
+
+      - name: Fresh random schedules
+        run: dotnet src/RaftKv.Simulator/bin/Release/net8.0/RaftKv.Simulator.dll --start ${{ github.run_number }}00000 --seeds 20000
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: build-test
+    steps:
+      - uses: actions/checkout@v4
+      - name: Image builds
+        run: docker build -t raftkv:ci .

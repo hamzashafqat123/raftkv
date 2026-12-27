@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RaftKV - a key-value store that survives a dead node</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Inter+Tight:wght@400;500;600&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --cream: #f1eee8; --paper: #f8f6f2; --ink: #0b0b0b; --muted: #5d5a55; --line: #dcd7ce;
+      --teal: #0e4f4a; --teal-soft: #dfe9e7; --coral: #ff6f5e;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--cream); color: var(--ink); font: 15px/1.5 "Inter Tight", system-ui, sans-serif; }
+    .wrap { max-width: 1160px; margin: 0 auto; padding: 36px 24px 56px; }
+    header { border-bottom: 1px solid var(--ink); padding-bottom: 18px; }
+    h1, h2 { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; margin: 0; }
+    h1 { font-size: 60px; line-height: 1; }
+    h1 em { color: var(--teal); }
+    h2 { font-size: 28px; line-height: 1.1; }
+    header p { color: var(--muted); max-width: 640px; margin: 8px 0 0; }
+    .card { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 20px; }
+    .nodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-top: 24px; }
+    .node { border-top: 4px solid var(--line); min-width: 0; }
+    .node.leader { border-top-color: var(--teal); }
+    .node.down { border-top-color: var(--coral); }
+    .top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .role { font-weight: 600; }
+    .leader .role { color: var(--teal); }
+    .down .role { color: #b23222; }
+    .facts { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; }
+    .facts dt { font-size: 12px; color: var(--muted); }
+    .facts dd { margin: 0; font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    dl { margin: 0; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; table-layout: fixed; }
+    th { text-align: left; color: var(--muted); font-weight: 500; padding: 4px; border-bottom: 1px solid var(--line); }
+    td { padding: 4px; border-bottom: 1px solid var(--line); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+    th:nth-child(-n+2), td:nth-child(-n+2) { width: 48px; }
+    tr.open td { color: #b23222; }
+    .log { min-height: 262px; }
+    .empty { color: var(--muted); padding: 12px 4px; }
+    button { font: inherit; font-weight: 600; cursor: pointer; padding: 8px 14px; border-radius: 4px; border: 1px solid var(--ink); background: transparent; color: var(--ink); }
+    button.primary { background: var(--teal); border-color: var(--teal); color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, input:focus-visible, a:focus-visible { outline: 2px solid var(--teal); outline-offset: 2px; }
+    .lower { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
+    .lower p { color: var(--muted); margin: 6px 0 14px; }
+    .row { display: flex; gap: 8px; align-items: end; flex-wrap: wrap; }
+    label { font-size: 13px; color: var(--muted); flex: 1; min-width: 110px; }
+    input { display: block; width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; background: #fff; font: inherit; color: var(--ink); }
+    .answer { margin-top: 14px; min-height: 24px; overflow-wrap: anywhere; }
+    .counts { display: flex; gap: 32px; margin-bottom: 14px; }
+    .counts dt { font-size: 13px; color: var(--muted); }
+    .counts dd { margin: 0; font-size: 30px; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .bad { color: #b23222; }
+    footer { margin-top: 28px; font-size: 13px; color: var(--muted); }
+    footer a { color: var(--ink); }
+    @media (max-width: 900px) { .nodes, .lower { grid-template-columns: 1fr; } h1 { font-size: 46px; } .log { min-height: 0; } }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Raft<em>KV</em></h1>
+    <p>Three processes keep one replicated log. Stop the leader while writes are running: the other two elect a new one, and no acknowledged write goes missing.</p>
+  </header>
+
+  <main>
+    <section class="nodes" id="nodes" aria-label="Nodes"></section>
+
+    <section class="lower">
+      <div class="card">
+        <h2>Write without stopping</h2>
+        <p>Remembers every acknowledged write, then reads them all back.</p>
+        <dl class="counts">
+          <div><dt>Acknowledged</dt><dd id="acked">0</dd></div>
+          <div><dt>Slowest write</dt><dd id="slowest">-</dd></div>
+          <div><dt>Missing</dt><dd id="missing">-</dd></div>
+        </dl>
+        <div class="row">
+          <button class="primary" id="writer">Start writing</button>
+          <button id="verify" disabled>Check all writes</button>
+        </div>
+        <div class="answer" id="writer-note" role="status"></div>
+      </div>
+
+      <form class="card" id="kv">
+        <h2>Read and write a key</h2>
+        <p>Sent to whichever node leads. With two nodes stopped, the store refuses rather than guess.</p>
+        <div class="row">
+          <label>Key <input id="key" value="city:lahore" required maxlength="256"></label>
+          <label>Value <input id="value" value="31.5204, 74.3587"></label>
+          <button class="primary" type="submit">Put</button>
+          <button type="button" id="get">Get</button>
+        </div>
+        <div class="answer" id="answer" role="status"></div>
+      </form>
+    </section>
+  </main>
+
+  <footer>Built by Hamza Shafqat. API docs for each node: <span id="docs"></span></footer>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const el = (tag, text, className) => {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (className) e.className = className;
+  return e;
+};
+
+// ---------------------------------------------------------------- nodes
+const cards = new Map();
+
+function createCard(node) {
+  const root = el('article', undefined, 'card node');
+  const top = el('div', undefined, 'top');
+  const title = el('h2', `Node ${node.id}`);
+  const button = el('button');
+  top.append(title, button);
+  const role = el('div', '', 'role');
+  const facts = el('dl', undefined, 'facts');
+  const values = ['Term', 'Committed', 'Last entry'].map(name => {
+    const box = el('div');
+    const value = el('dd', '-');
+    box.append(el('dt', name), value);
+    facts.append(box);
+    return value;
+  });
+  const log = el('div', undefined, 'log');
+  root.append(top, role, facts, log);
+  $('nodes').append(root);
+  const card = { root, role, values, log, button, running: true };
+  button.onclick = async () => {
+    button.disabled = true;
+    try {
+      await fetch(`/api/nodes/${node.id}/${card.running ? 'stop' : 'start'}`, { method: 'POST' });
+      await refresh();
+    } finally {
+      button.disabled = false;
+    }
+  };
+  const link = el('a', `node ${node.id}`);
+  link.href = `${node.url}swagger`;
+  $('docs').append(link, ' ');
+  return card;
+}
+
+function logTable(entries) {
+  if (!entries.length) return el('div', 'The log is empty.', 'empty');
+  const table = el('table');
+  const head = el('tr');
+  ['Index', 'Term', 'Entry'].forEach(h => head.append(el('th', h)));
+  table.append(head);
+  for (const entry of [...entries].reverse()) {
+    const row = el('tr', undefined, entry.committed ? '' : 'open');
+    const text = entry.kind === 'no-op' ? 'new term starts'
+      : entry.kind === 'delete' ? `delete ${entry.key}` : `${entry.key} = ${entry.value}`;
+    const cell = el('td', entry.committed ? text : `${text} (not committed)`);
+    cell.title = cell.textContent;
+    row.append(el('td', entry.index), el('td', entry.term), cell);
+    table.append(row);
+  }
+  return table;
+}
+
+function draw(node) {
+  if (!cards.has(node.id)) cards.set(node.id, createCard(node));
+  const card = cards.get(node.id);
+  const status = node.status;
+  card.running = node.pid !== null;
+  card.root.className = `card node ${!card.running ? 'down' : status?.role ?? ''}`;
+  card.role.textContent = !card.running ? 'Stopped' : !status ? 'Starting'
+    : status.role[0].toUpperCase() + status.role.slice(1);
+  card.button.textContent = card.running ? 'Stop' : 'Restart';
+  [status?.term, status?.commitIndex, status?.lastLogIndex].forEach((v, i) => card.values[i].textContent = v ?? '-');
+  card.log.replaceChildren(status ? logTable(status.log)
+    : el('div', card.running ? 'Reading its log from disk.' : 'Its log is safe on disk. Restart it to watch it catch up.', 'empty'));
+}
+
+async function refresh() {
+  const response = await fetch('/api/cluster');
+  (await response.json()).forEach(draw);
+}
+
+async function poll() {
+  try { await refresh(); } catch { $('answer').textContent = 'The demo server is not running.'; }
+  setTimeout(poll, 400);
+}
+poll();
+
+// ---------------------------------------------------------------- one key
+const put = (key, value) => fetch(`/api/kv/${encodeURIComponent(key)}`, {
+  method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ value }),
+});
+
+async function show(request, describe) {
+  $('answer').textContent = 'Waiting for a majority...';
+  try {
+    const response = await request;
+    const text = await response.text();
+    const body = text ? JSON.parse(text) : null;
+    $('answer').textContent = response.ok ? describe(body)
+      : response.status === 404 ? 'No such key.' : body?.detail ?? `Error ${response.status}`;
+  } catch {
+    $('answer').textContent = 'The demo server did not answer.';
+  }
+}
+
+$('kv').onsubmit = event => {
+  event.preventDefault();
+  show(put($('key').value, $('value').value), r => `Saved at log index ${r.revision}, version ${r.version}.`);
+};
+$('get').onclick = () => {
+  if (!$('kv').reportValidity()) return;
+  show(fetch(`/api/kv/${encodeURIComponent($('key').value)}`), r => `${r.value} (log index ${r.revision}, version ${r.version})`);
+};
+
+// ---------------------------------------------------------------- continuous writer
+const run = Date.now().toString(36);
+const acknowledged = new Map();
+let writing = false;
+let count = 0;
+let slowest = 0;
+
+$('writer').onclick = async () => {
+  writing = !writing;
+  $('writer').textContent = writing ? 'Stop writing' : 'Start writing';
+  $('verify').disabled = writing;
+  if (!writing) return;
+  $('missing').textContent = '-';
+  $('missing').className = '';
+  let started = performance.now();
+  while (writing) {
+    const key = `run-${run}:${count + 1}`;
+    let ok = false;
+    try { ok = (await put(key, `value ${count + 1}`)).ok; } catch { }
+    if (!ok) {
+      $('writer-note').textContent = 'No answer yet. Trying again.';
+      await new Promise(done => setTimeout(done, 300));
+      continue;
+    }
+    count++;
+    acknowledged.set(key, `value ${count}`);
+    slowest = Math.max(slowest, performance.now() - started);
+    $('acked').textContent = count;
+    $('slowest').textContent = `${Math.round(slowest)} ms`;
+    $('writer-note').textContent = '';
+    await new Promise(done => setTimeout(done, 60));
+    started = performance.now();
+  }
+};
+
+$('verify').onclick = async () => {
+  $('verify').disabled = $('writer').disabled = true;
+  let missing = 0;
+  let checked = 0;
+  try {
+    for (const [key, value] of acknowledged) {
+      const response = await fetch(`/api/kv/${key}`);
+      if (!response.ok && response.status !== 404) throw new Error();
+      if (!response.ok || (await response.json()).value !== value) missing++;
+      $('writer-note').textContent = `Read back ${++checked} of ${acknowledged.size}.`;
+    }
+    $('missing').textContent = missing;
+    $('missing').className = missing ? 'bad' : '';
+  } catch {
+    $('writer-note').textContent = 'The cluster has no majority right now, so the check stopped. Restart a node and try again.';
+  }
+  $('verify').disabled = $('writer').disabled = false;
+};
+</script>
+</body>
+</html>

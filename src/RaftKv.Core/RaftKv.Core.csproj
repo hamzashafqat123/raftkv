@@ -1,0 +1,5 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- No package or project references on purpose: this is the algorithm and nothing else. -->
+
+</Project>
